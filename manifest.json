@@ -1,0 +1,9 @@
+{
+  "id": "typewriter-nocturne",
+  "name": "Typewriter Nocturne",
+  "version": "0.1.5",
+  "minAppVersion": "1.15.1",
+  "description": "Give the Markdown editor paper textures, adjustable lighting, and the sound and motion of a typewriter.",
+  "author": "Anti-Gravity-Rainstorm",
+  "isDesktopOnly": true
+}

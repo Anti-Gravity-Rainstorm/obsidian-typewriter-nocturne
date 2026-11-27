@@ -1,0 +1,10 @@
+{
+  "name": "typewriter-nocturne",
+  "version": "0.1.5",
+  "private": true,
+  "license": "MIT",
+  "author": "Anti-Gravity-Rainstorm",
+  "scripts": {
+    "build": "node scripts/build.js"
+  }
+}

@@ -1,0 +1,601 @@
+/* Typewriter Nocturne for Obsidian —— 纸与墨
+   ==================================================================
+   参考：Typewriter Nocturne（Chaosnap, MIT）。那边是终端，这里只搬观感。
+
+   外观类挂在当前笔记的视图上：
+     tn-on      总开关（同时是"铺纸"）
+     tn-lamp    台灯
+     tn-ink     墨团光标
+     tn-reading 阅读视图也铺纸
+   纸纹和灯光变量也保存在该视图上。
+*/
+
+.tn-note-status.clickable-icon {
+  padding: 2px;
+  color: var(--icon-color);
+}
+
+.tn-note-status.clickable-icon.is-active {
+  color: var(--interactive-accent);
+}
+
+/* ---------- 纸张三色 ---------- */
+
+.tn-on {
+  --tn-sheet: #f7f3e9;
+  --tn-edge: rgba(120, 96, 62, 0.22);
+  --tn-ink: #2b2622;
+  --tn-sheet-w: 720px;
+  --tn-sheet-px: 52px;
+  --tn-sheet-py: 44px;
+  /* 【纸纹：两层平铺，逐像素相乘】
+     尺寸由 paintPaper() 按 paper.js 的 TILE 实测值写进来（--tn-tile-a / --tn-tile-b），
+     这里只给保底值 —— 别在这里写死数字，否则改了 TILE 就是两处打架。
+
+     为什么是两层：单层平铺的周期 = 块尺寸，屏幕上总有能看出重复的距离。
+     两个**互质**周期的合成周期 = lcm(512, 1455) = 744960px（约 931 屏），
+     视觉上等于"上下无限衔接"。互质是硬约束：486×3=1458 与 512 有公因子 2，
+     合成周期只剩一半 —— 所以 mottle 取 485 而不是 486。
+     第一层是细颗粒/纤维（1:1），第二层是大斑驳（放大 3 倍，本身是软的看不出来）。
+
+     background-blend-mode: multiply 就是逐像素相乘，和 paper.js 里
+     compose() 的算法完全等价。所以"所见"与"标定时量的那张纸"是同一个东西。
+     上一版还有 --tn-grain / --tn-laid / data-tn-paper 三个变量，
+     全仓无人使用（data-tn-paper 属性压根没被设置过），已删。
+
+     【保底值必须与 TILE 一致】下面两个尺寸只在 paintPaper() 还没跑过时生效
+     （首帧、或脚本失败）。这里曾经留 1458px（旧 mottle=486 时代），与现在的
+     1455px 差 3px —— 保底帧上两个周期就有公因子，接缝现形。
+     test-paper-tile.js 断言 lcm ≥ 300000，就是防这类"第二份数字"漂移。 */
+  --tn-tile-a: none;
+  --tn-tile-b: none;
+  --tn-tile-a-size: 512px 512px;
+  --tn-tile-b-size: 1455px 1455px;
+}
+
+/* ---------- 纸张本体 ---------- */
+
+/* 承纸的桌面：比纸略暗一点点，纸才有"放上去"的感觉 */
+.tn-on.view-content {
+  background-color: color-mix(in srgb, var(--background-primary) 90%, #6b5a45);
+}
+
+/* 视口是相机，内层 scroller 是送纸机构。把背景挂在前者，分栏按同一机位裁切。 */
+@media screen {
+  .tn-on.tn-room .markdown-source-view.mod-cm6 {
+    --tn-room-image: var(--tn-room-dark-image);
+    --tn-room-base: #191a1a;
+    --tn-room-off: #a0a2a5;
+    --tn-wall-shadow: var(--tn-shadow-dark);
+    background-color: var(--tn-room-base);
+    background-image: var(--tn-room-image, none);
+    background-repeat: no-repeat;
+    background-position: center center;
+    background-size: cover;
+  }
+  .tn-room[data-tn-room-light="off"] .markdown-source-view.mod-cm6 {
+    background-color: var(--tn-room-off);
+    background-blend-mode: multiply;
+  }
+  .tn-room .markdown-source-view.mod-cm6 > .cm-editor,
+  .tn-room .markdown-source-view.mod-cm6 > .cm-editor > .cm-scroller {
+    background-color: transparent;
+  }
+}
+/* Obsidian's current appearance on body wins. Respect a root theme if no body theme
+   is supplied; query the OS only when neither element declares an appearance. */
+@media screen {
+  :is(body.theme-light, html.theme-light > body:not(.theme-dark)) .tn-on.tn-room .markdown-source-view.mod-cm6 {
+    --tn-room-image: var(--tn-room-light-image);
+    --tn-room-base: #b8b2a8;
+    --tn-room-off: #d4d3d0;
+    --tn-wall-shadow: var(--tn-shadow-light);
+  }
+}
+@media screen and (prefers-color-scheme: light) {
+  html:not(.theme-dark,.theme-light) > body:not(.theme-dark,.theme-light) .tn-room .markdown-source-view.mod-cm6 {
+    --tn-room-image: var(--tn-room-light-image);
+    --tn-room-base: #b8b2a8;
+    --tn-room-off: #d4d3d0;
+    --tn-wall-shadow: var(--tn-shadow-light);
+  }
+}
+/* ROOM_PLATES_BEGIN */
+/* ROOM_PLATES_END */
+
+/* 编辑视图：cm-content 就是那张纸 */
+.tn-on .markdown-source-view.mod-cm6 .cm-scroller {
+  /* 下内边距必须是 0：纸底要贴着视口底，--tn-band 才能算准
+     （band = 视口高 − 打字点；多一截 padding 会让最后一行停在打字点上方） */
+  padding: 28px 24px 0;
+}
+
+.tn-on .markdown-source-view.mod-cm6 .cm-content {
+  max-width: var(--tn-sheet-w);
+  /* min-height 在下面「纸穿过纸孔」那段统一给（--tn-sheet-min），
+     这里不要写死 70vh —— 两处打架时后写的赢，留一个来源更省事。 */
+  margin: 0 auto;
+  padding: var(--tn-sheet-py) var(--tn-sheet-px);
+  border-radius: 2px;
+  /* 纸色与纸纹来自 paper.js 的烘焙结果；这一层跟着纸一起滚 */
+  color: var(--tn-ink-color, var(--text-normal));
+  background-color: var(--tn-paper-color, #f2f1ea);
+  background-image: var(--tn-tile-a, none), var(--tn-tile-b, none);
+  background-size: var(--tn-tile-a-size, 512px 512px), var(--tn-tile-b-size, 1455px 1455px);
+  background-repeat: repeat, repeat;
+  /* multiply = 逐像素相乘，与 paper.js 的 compose() 等价 */
+  background-blend-mode: multiply, multiply;
+  box-shadow:
+    0 20px 44px -20px rgba(60, 42, 20, 0.5),
+    0 0 0 1px var(--tn-edge),
+    inset 0 0 90px rgba(140, 108, 60, 0.1);
+}
+
+/* 纸影来自实际纸面轮廓，不烘进墙，也不复制编辑器 DOM。房间关闭时恢复原有纸影。
+   月光近正投，只向右下偏少许；近处台灯投影稍长。内侧旧纸色独立保留。 */
+@media screen {
+  .tn-room { --tn-shadow-dark: 5px 4px 11px -3px rgb(5 5 6 / 30%); --tn-shadow-light: 5px 4px 11px -3px rgb(36 32 29 / 19%); }
+  .tn-room[data-tn-room-light="moonlight"] {
+    --tn-shadow-dark: 10px 7px 15px -3px rgb(8 12 18 / 39%); --tn-shadow-light: 10px 7px 15px -3px rgb(39 48 59 / 24%);
+  }
+  .tn-room[data-tn-room-light="desk-lamp"] {
+    --tn-shadow-dark: 17px 10px 20px -4px rgb(20 13 9 / 46%); --tn-shadow-light: 17px 10px 20px -4px rgb(57 42 29 / 30%);
+  }
+  .tn-room[data-tn-room-light="off"] {
+    --tn-shadow-dark: 2px 3px 10px -3px rgb(5 6 8 / 20%); --tn-shadow-light: 2px 3px 10px -3px rgb(38 35 32 / 15%);
+  }
+  .tn-on.tn-room .markdown-source-view.mod-cm6 .cm-content {
+    box-shadow: var(--tn-wall-shadow), inset 0 0 90px rgba(140, 108, 60, 0.1);
+  }
+}
+
+/* 行号槽跟着纸，不要单独一块底色 */
+.tn-on .markdown-source-view.mod-cm6 .cm-gutters {
+  background-color: transparent;
+  border: none;
+  color: color-mix(in srgb, var(--text-faint) 70%, #8a7a63);
+}
+
+/* 阅读视图：同一张纸 */
+.tn-reading .markdown-reading-view .markdown-preview-view {
+  max-width: var(--tn-sheet-w);
+  margin: 32px auto;
+  padding: var(--tn-sheet-py) var(--tn-sheet-px);
+  border-radius: 2px;
+  color: var(--tn-ink-color, var(--text-normal));
+  background-color: var(--tn-paper-color, #f2f1ea);
+  background-image: var(--tn-tile-a, none), var(--tn-tile-b, none);
+  background-size: var(--tn-tile-a-size, 512px 512px), var(--tn-tile-b-size, 1455px 1455px);
+  background-repeat: repeat, repeat;
+  background-blend-mode: multiply, multiply;
+  box-shadow:
+    0 20px 44px -20px rgba(60, 42, 20, 0.5),
+    0 0 0 1px var(--tn-edge);
+}
+
+/* 灯光层：固定在房间里，纸从灯下滚过 —— 所以这一层是 fixed/absolute，
+   用 multiply 叠在纸和字上，和原项目「纸光」的做法一致。 */
+.tn-on.view-content {
+  position: relative;
+}
+
+.tn-lamp-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mix-blend-mode: multiply;
+  z-index: 3;
+  transition: opacity 0.3s ease;
+}
+
+/* 【光晕层：multiply 的另一半】
+   原项目的光照是两层，缺一不可：
+     .tn-lamp-layer  → multiply → 只能**变暗**（纸光）
+     .tn-glow-layer  → screen   → 负责**变亮**（光池/bloom/浮尘/眩光/暖光）
+
+   为什么必须分开：multiply 永远只会让像素变暗，暗纸上没有可压的余量，
+   所以夜纸上灯光**根本照不出来**。原作靠这一层补上"灯自己发亮"的部分。
+   移植源：lib/nocturne/lighting/glow-layer.ts（见 glow.js）。
+
+   层级压在 lamp 层之上（z-index 4），因为光是"叠在"被照亮的纸上的；
+   它同样 pointer-events:none —— 点选、拖动全交给下面的 CodeMirror。 */
+/* 落字沉降层：canvas 覆盖式（ink-layer.ts 的移植）
+   必须在文字**之上**（z-index 5），因为它就是"在字上再画一遍"。
+   同样 pointer-events:none —— 点选全部交给下面的 CodeMirror。
+   【为什么不是用 CSS 动画改原字】见 ink.js 与 buildSettleExtension 的注释。 */
+.tn-settle-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.tn-glow-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  mix-blend-mode: screen;
+  z-index: 4;
+  transition: opacity 0.3s ease;
+}
+
+/* ---------- 墨团光标 ----------
+   【为什么改成 caret-color：查清了"从未生效"的真因】
+   用户报「墨团光标从未生效过」，我先后排除了 CSS 写错、body 类没加上、主题覆盖，
+   最后在 Obsidian 1.15 的打包代码里找到了答案：
+     markdown 编辑器的扩展来自 buildLocalExtensions()（app.js @2243878），
+     那个函数里**没有 drawSelection()** —— 全文搜 drawSelection 只有定义、没有调用。
+   CM6 的 .cm-cursor / .cm-cursorLayer 是 drawSelection() 才会创建的 decorative layer。
+   没有它，Obsidian 用的是 contenteditable 的原生插入符（caret），
+   所以 `.tn-ink .cm-cursor {...}` 这条规则的**命中数永远是 0**。
+   改 .cm-cursor 的宽度、圆角、渐变、动画，全都作用在一个不存在的元素上。
+
+   能改原生插入符的只有 caret-color 一个属性 —— 它只吃颜色，
+   宽度/圆角/渐变/呼吸动画都给不了。所以这里的口径是：
+     · 墨团光标 = 把插入符染成墨色（这是能做到的全部）
+     · 想要"一团墨"的体积感，靠 .cm-cursor 那条（drawSelection 存在时才生效）
+   两条都留着：Obsidian 哪天启用 drawSelection，下面那条就自动接管；
+   没启用时，caret-color 这条保证至少有墨色。
+   这样"开关有没有效果"不再取决于上游实现。 */
+
+/* 原生插入符：**必须透明**，不能染成墨色。
+   【上一版把它染成墨色，结果屏幕上多出一条竖线】
+   自绘层已经画出墨块了，原生 caret 还在原地画一根 4px 宽的墨色竖条：
+   放大真机像素图能看到 x=224..227、高 92px 一整列暗像素从墨块左缘探出来，
+   比墨块还高（字形高 23px，caret 却跟行高一样）——
+   这就是"墨块旁边多一道竖线"的来源。
+   原项目 block-cursor.tsx 开头写得很清楚：
+     "xterm.js keeps its own cursor, a **bar in a transparent colour**,
+      so selection, input methods and screen readers behave as always;
+      this layer draws the block over it"
+   也就是说：原生那根杆子留着（输入法/无障碍仍靠它），但**染成透明**，
+   视觉上完全由墨块接管。这里照这个口径做。
+
+   【为什么之前不敢透明】
+   上一轮自绘层还没做出来，透明了就真的什么都不显示了。
+   现在自绘层已在真 CM6 里验过（位置 dx=0、宽度=字符宽、反白字在位），
+   所以可以放心让原生 caret 退成隐形 —— 它只剩"让上游知道自己有光标"的作用。 */
+.tn-ink .markdown-source-view.mod-cm6 .cm-content {
+  caret-color: transparent;
+}
+
+/* 原生插入符的粗细：Chromium 认 caret-shape / caret-width 的地方很少，
+   真机实测这两条基本被忽略 —— 留着不伤，别指望它。标在这里是免得下次又去试。 */
+.tn-ink .markdown-source-view.mod-cm6 .cm-content {
+  caret-shape: bar;
+}
+
+/* 上游自带的 .cm-cursor（仅当 Obsidian/CM6 真的画主光标时才有元素）。
+   【必须与自绘层同一套外观】
+     上一版这里写死 width:4px + 径向渐变，跟自绘层不一样；
+     哪天上游开始画主光标，屏幕上就会同时出现"细条"和"墨块"两种光标。
+     这里改成同一份墨块外观（宽度交给字符宽度，需要时由 .tn-ink-cursor 那条兜底）。
+   【但它拿不到光标下面那个字】
+     自绘层能从文档里读到字符并反白，.cm-cursor 只是个空 div。
+     所以这里只能给墨块，不能给反白字 —— 这条路径的用处是"上游真画光标时
+     至少别出现一根细竖线"，不是主力。 */
+.tn-ink .markdown-source-view.mod-cm6 .cm-cursor {
+  border-left: none !important;
+  padding: 0 !important;
+  /* 【宽度必须有兜底值 —— 删掉它是一条真缺陷】
+     CM6 的 .cm-cursor 默认靠 border-left 提供那 1~2px 的视觉宽度。
+     这里把 border-left 去掉了（要的是墨块不是竖线），若再不给 width，
+     元素的宽就是 0 —— 整体宽 0px，屏幕上**什么都不显示**。
+     自绘层那条用 inline width（按字符前进宽算），这条是上游兜底路径，
+     拿不到字符宽，就固定给一个近似一格的宽度。 */
+  width: 0.62em !important;
+  background-color: var(--tn-ink);
+  border-radius: 22% 14% 18% 12% / 12% 20% 10% 18%;
+  box-shadow:
+    inset 0 0 0 0.5px rgba(0, 0, 0, 0.22),
+    inset 0 0 3px rgba(0, 0, 0, 0.28),
+    0 0 1.2px var(--tn-ink);
+  filter: blur(0.3px);
+  animation: tn-ink-sink 1700ms 650ms infinite both;
+}
+
+/* ---------- 墨团光标（自绘层）----------
+
+   【结构照原项目 block-cursor.tsx：容器 + 三层子元素】
+       .tn-ink-cursor  (只有几何，不画东西、不做动画)
+         ├─ .tn-ink-halo   晕影：墨沉下去时向外洇开一圈
+         ├─ .tn-ink-blot   墨块：盖住整个字格的一团墨
+         └─ .tn-ink-glyph  反白字：用**纸色**把光标底下那个字写在墨上
+
+   【为什么必须是真子元素，不能用伪元素凑】
+   上一版是"父元素当墨块 + ::before 当晕影"，看着省事，但有两个真缺陷：
+     1. 父元素的 opacity 动画会把子层**一起乘掉**。晕影峰值本来是 0.3，
+        乘上墨块沉底时的 0.34，屏幕上只剩 0.1 —— 比原项目淡三倍。
+        原项目里晕影是**兄弟节点**，只受自己那条 SPREAD 控制。
+     2. 父元素的 filter:blur(0.3px) 会把反白字一起糊掉（字要清晰）。
+   伪元素只有 ::before/::after 两个名额，凑不出三层，所以用真子元素。
+
+   【为什么要有反白字 —— 用户看到的是"字被拍了个黑方块"】
+   只盖不写，光标停在字前面时那个字整块消失，读不了。
+   原项目 .tn-ink-glyph 把字用纸色画在墨上，并且**与墨块同一条 SINK 动画**：
+   墨沉到 0.08 时字也淡到 0.08，底下真正的字就露出来了 —— 任意相位都可读。
+
+   【宽度由 main.src.js 按实际字符前进宽算好写在 inline style 上】
+   所以这里**不许**再写 width —— 上一版的 `width: 4px !important`
+   正是把整团墨压成一条线的直接原因。 */
+
+/* 容器：只负责尺寸与定位，不画、不呼吸。
+   呼吸必须落在每一层自己身上，否则层间会相乘。 */
+.tn-ink .markdown-source-view.mod-cm6 .tn-ink-cursor {
+  border-left: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  background: none !important;
+  pointer-events: none;
+  /* 反白字用纸色写在墨上，必须在同一层叠上下文里跟墨块比层序 */
+  position: absolute;
+}
+
+/* 空白没有反白字，横向的墨边和动画也必须留在这一格。 */
+.tn-ink .markdown-source-view.mod-cm6 .tn-ink-cursor.tn-ink-space {
+  clip-path: inset(-25% 0);
+}
+
+/* 晕影：墨沉下去时向外洇开，再被纸吸走（原项目 SPREAD）
+   【inset 用负值，把墨块撑到比字格略大 —— 这是量出来的，不是审美】
+   原项目的 cell 是终端行高（≈1.4em），而字只有 1em，所以它的
+   `inset: 7%` 是在一个比字**大**的盒子上收边，墨块仍然完整包住字。
+   我们这里 caret 矩形的高度就等于字形盒（实测字 16×23，caret 也是 23 高），
+   照抄 7% 会把墨块收成 15×19.8 —— 白字上下各探出 1.6px。
+   白色笔画落在纸面上 = **隐形**，字看起来像被切掉一截（真机放大图里「规」的上横就是这样）。
+   所以改成负 inset：墨块比字格各方向多出一点，字整个落在墨里。
+   这也正是原项目"墨洇得比字大一圈"的观感。 */
+.tn-ink .markdown-source-view.mod-cm6 .tn-ink-cursor .tn-ink-halo {
+  position: absolute;
+  inset: -8% -0.5px;
+  border-radius: 40%;
+  background: var(--tn-ink);
+  filter: blur(2.5px);
+  opacity: 0;
+  animation: tn-ink-spread 1700ms 650ms infinite both;
+}
+
+/* 墨块：不规则圆角 + 三重阴影（边缘墨积得更深）（原项目 blot） */
+.tn-ink .markdown-source-view.mod-cm6 .tn-ink-cursor .tn-ink-blot {
+  position: absolute;
+  inset: -8% -0.5px;
+  background-color: var(--tn-ink);
+  border-radius: 22% 14% 18% 12% / 12% 20% 10% 18%;
+  box-shadow:
+    inset 0 0 0 0.5px rgba(0, 0, 0, 0.22),
+    inset 0 0 3px rgba(0, 0, 0, 0.28),
+    0 0 1.2px var(--tn-ink);
+  filter: blur(0.3px);
+  animation: tn-ink-sink 1700ms 650ms infinite both;
+}
+
+/* 反白字：纸色、居中、与墨块同一条 SINK（墨淡字也淡，底下真字露出） */
+.tn-ink .markdown-source-view.mod-cm6 .tn-ink-cursor .tn-ink-glyph {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--tn-sheet);
+  line-height: 1;
+  white-space: pre;
+  user-select: none;
+  /* 字要清晰：抵消容器可能继承来的 blur */
+  filter: none;
+  animation: tn-ink-sink 1700ms 650ms infinite both;
+}
+
+/* 自绘层容器本身不许拦鼠标：它盖在正文上，得让点击穿透到文字 */
+.tn-ink-cursor-layer {
+  pointer-events: none;
+}
+
+/* 敲字那一下：墨被压进纸里（scale 1.12 → 1，160ms），晕影闪一下
+   （原项目 blot.animate(FRESH) + halo.animate(FRESH_HALO)，后者 240ms）
+   触发方式：main.src.js 在 docChanged 时给层加 .tn-ink-press 类，
+   类名摘除由那边延时 260ms（必须 ≥ 晕影那 240ms，否则动画被截断）。 */
+.tn-ink-cursor-layer.tn-ink-press .tn-ink-blot {
+  animation:
+    tn-ink-sink 1700ms 650ms infinite both,
+    tn-ink-press 160ms ease-out;
+}
+.tn-ink-cursor-layer.tn-ink-press .tn-ink-halo {
+  animation:
+    tn-ink-spread 1700ms 650ms infinite both,
+    tn-ink-press-halo 240ms ease-out;
+}
+
+@keyframes tn-ink-sink {
+  0%   { opacity: 1; }
+  36%  { opacity: 1; animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1); }
+  62%  { opacity: 0.08; }
+  74%  { opacity: 0.08; animation-timing-function: cubic-bezier(0.3, 0, 0.3, 1); }
+  100% { opacity: 1; }
+}
+
+@keyframes tn-ink-spread {
+  0%   { opacity: 0; transform: scale(1); }
+  36%  { opacity: 0; transform: scale(1); animation-timing-function: ease-out; }
+  52%  { opacity: 0.3; transform: scale(1.2); animation-timing-function: ease-in; }
+  74%  { opacity: 0; transform: scale(1.55); }
+  100% { opacity: 0; transform: scale(1); }
+}
+
+@keyframes tn-ink-press {
+  0%   { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+
+@keyframes tn-ink-press-halo {
+  0%   { opacity: 0.35; transform: scale(1.3); }
+  100% { opacity: 0; transform: scale(1); }
+}
+
+/* ---------- 「不要闪烁」：.tn-ink-still ----------
+
+   用户要求："是否闪烁也给个开关"。
+
+   【为什么用类名 + animation:none，而不是 JS 停动画】
+   · 动画是 CSS 声明的，`animation: none` 一条就彻底停 ——
+     不会出现"某一层忘了停"（三层 + 敲键那一下共 5 条动画）。
+   · JS 去 cancel() 动画对象，一旦元素被重建（打字时常见）就会重新长出来，
+     而且 cancel 之后 currentTime 的行为要额外处理。
+   · 切换开关时不重建任何元素、不动 inline style，别的状态一概不受影响。
+
+   【只关"呼吸"和"敲键缩放"，不关"墨块本身"】
+   墨块、反白字、晕影三层都还在（结构不变），只是不跑动画：
+     · 墨块   → 停在 CSS 的默认 opacity（1）= 恒为满墨
+     · 反白字 → 同上，恒为满不透明（与墨块一致，字永远清晰）
+     · 晕影   → CSS 里写的是 opacity: 0，去掉动画就恒为 0 = 不出现
+   这样"静止的墨块"仍然盖住字格、仍然反白出字，只是一个不动的水墨块。
+
+   【必须放在 .tn-ink-press 那几条规则**之后**】
+   同样是 .tn-ink-cursor-layer 的后代选择器，靠源序覆盖；
+   放前面会被 .tn-ink-press .tn-ink-blot 那条的 animation 双值盖掉。 */
+
+.tn-ink-still .tn-ink-cursor-layer .tn-ink-blot,
+.tn-ink-still .tn-ink-cursor-layer .tn-ink-glyph,
+.tn-ink-still .tn-ink-cursor-layer .tn-ink-halo {
+  animation: none !important;
+}
+
+/* 敲键那一下也不缩放（否则关掉"闪烁"之后敲键还会突然跳一下） */
+.tn-ink-still .tn-ink-cursor-layer.tn-ink-press .tn-ink-blot,
+.tn-ink-still .tn-ink-cursor-layer.tn-ink-press .tn-ink-halo {
+  animation: none !important;
+}
+
+/* 上游兜底的 .cm-cursor 也一起停（万一 Obsidian 哪天开始画它） */
+.tn-ink-still .markdown-source-view.mod-cm6 .cm-cursor {
+  animation: none !important;
+}
+
+/* 选区墨迹层：在文字上方重绘原作的软 wash 与逐字溶散。
+   原生选区仍由 CM6 保持（可复制/键盘操作），只隐藏它的视觉底色，避免双重叠色。 */
+.tn-on .markdown-source-view.mod-cm6 .cm-selectionBackground {
+  background-color: transparent !important;
+}
+
+.tn-selection-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 5;
+}
+
+
+/* ---------- 【2D 机头已删除】 ----------
+   这里原本是 .tn-machine / .tn-head / .tn-typing .tn-machine /
+   .tn-released .tn-machine / @keyframes tn-strike —— 一整套 2D 机头：
+   一个 72×34 的 fixed div，里面塞 HEAD_SVG，敲击时播 translateY 动画。
+
+   用户要求「只保留 3D，只保留'显示机头'开关」，整套已移除。
+   3D 机头是 .tn-machine3d（一个 three.js 画布，见下面的规则），
+   body 上的 tn-typing / tn-released 仍然有用 —— 它们控制纸的送纸状态，
+   和机头是否存在无关。 */
+
+/* ---------- 落字沉降（ink-layer.ts 的 CSS 近似） ----------
+   原实现是逐字画在 canvas 上的，k 从 1 衰减到 0：
+     scale      1 + 0.07k        —— 刚敲下时略大
+     shadowBlur 2.4k             —— 墨往四周洇开
+     globalAlpha min(1,k)        —— **始终满墨**（k=1 是 1，k 小才淡）
+     再 fillText 一次，偏移 (0.35, 0.25)、alpha 0.55k —— 错位叠印，像敲了两下
+
+   所以原项目的开头是"**重**、晕、有双影"，然后一路**减轻**到普通印刷体。
+
+   【我们上一版做反了，这是用户说"看不出来"的真正原因】
+   那一版是 opacity 0.3 → 1，即"先淡后清"。深墨字在浅纸上的淡影，
+   本来就是最不容易被看见的东西：动画在播、属性全对、肉眼却几乎没有变化。
+   （像素实测：首帧墨量只有落定时的 0.66 倍。）
+
+   现在按原项目的方向来：首帧 opacity 就是 1（不淡入），
+   靠"笔画加粗 + 错位副本 + 洇开的晕"把开头做重，然后单调减轻。
+
+   两处刻意的取舍（都是为了不引起排版抖动，逐帧改字宽会让整行字左右跳）：
+     · 不用 transform: scale(1.07) —— 会撑开行内盒，需要 display:inline-block，
+       既改变换行、也让后续字的坐标漂移；
+     · 不用 font-weight —— 粗体会改字形前进宽度，整行会重排。
+       -webkit-text-stroke 只往轮廓**外**画 0.25px，字符前进宽度不变。
+
+   【不可用 background-color 做"墨底"】
+   上一版在字后面铺了 7% / 3% 的 currentColor 方块，放大看是一个**浅灰矩形**——
+   那是方框，不是墨。真墨顺着笔画形状晕开，所以晕必须由 text-shadow 承担
+   （阴影跟随字形轮廓），整块背景一律不要。
+
+   【关键帧按原项目的 k 采样，不靠 easing 曲线"差不多"】
+   原项目 k = 1 − smoothstep(t)，t = 已过时间 / 420ms：
+     t=0 →1.000   t=0.25 →0.844   t=0.5 →0.500   t=0.75 →0.156   t=1 →0
+   所以这里把 5 个 k 值逐个写成 0/25/50/75/100% 关键帧，缓动设 linear。
+   如果只写 0%/45%/100% 再配一条前重的贝塞尔，200ms 后就几乎没力度了
+   （实测 280ms 与落定帧逐像素相同），后半段等于白给。
+   各属性 = 原项目参数 × k：
+     text-shadow 模糊半径 2.4k px、alpha 55k%
+     错位副本 offset (0.35k, 0.25k) px、alpha 55k%
+     -webkit-text-stroke 0.25k px      （近似原项目的 scale 1+0.07k）
+     filter blur 0.35k px、contrast 1+0.25k */
+
+/* 【旧方案已删除：用 CSS 动画改原字】
+   那套是 text-shadow + -webkit-text-stroke 近似"墨还没干"，
+   本质是打补丁 —— 因为任何 transform/font-weight 都会改字的前进宽度，
+   每敲一个字整行抖一下。而原作 ink-layer.ts 是**在字上面再画一遍**（canvas 覆盖），
+   放大 7% 也不影响布局。
+   现在的实现在 ink.js + .tn-settle-layer（见那里的注释）。 */
+
+
+/* ---------- 3D 机头 ----------
+   底部的机器是**常驻**的家具（原项目也一样），不跟打字/滚动状态联动，
+   所以这里不设 opacity: 0 —— 之前就是因为它只在 tn-typing 时显示，
+   一停手就整台消失，看起来像"机器没了"。 */
+.tn-machine3d {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 720px;
+  height: 240px;
+  pointer-events: none;
+  z-index: 58;
+}
+
+/* 正文的上下留白 —— 这是"光标贴着字头"的核心。
+   --tn-band  下内边距：滚到底时最后一行正好停在**打字点**（压纸杆上方 16px）。
+                  长起来之后它自己变 0，交还给滚动/送纸。
+   两个量都由 placeMachine() 写，公式在 layoutVars()，测试复用同一份。 */
+.tn-on .markdown-source-view.mod-cm6 .cm-content {
+  padding-top: var(--tn-sheet-py);
+  padding-bottom: max(var(--tn-sheet-py), var(--tn-band, 44px));
+}
+
+/* ---------- 纸穿过纸孔 ----------
+   纸是 DOM（.cm-content），机器是 canvas，两者叠在一起。
+   机器的 canvas 是**透明**的：在「纸窗区」（机器顶沿 → 滚筒中心）它故意不画东西，
+   好让 DOM 的纸透出来 —— 这就是"纸钻进机器"的观感来源。
+
+   【所以纸必须自己够长】
+   纸窗区里画什么，完全取决于 DOM 的纸有没有铺到那儿。
+   文档短的时候纸会提前结束，那块就露出**页面背景色**（不是纸、也不是机器），
+   看起来像"背景和纸一起被塞进了机器"。用户报的就是这个。
+
+   原项目没有这个问题：它的纸是一块**固定尺寸**的平面，永远铺到 platenY + 12。
+   所以这里照抄语义 —— 用 --tn-sheet-min（由 layoutVars 按几何算出）给纸一个长度下限，
+   跟内容多少、vh、--tn-band 都无关。
+
+   【为什么不用 clip-path】
+   试过：clip-path: inset() 能读出正确的计算值，命中测试也生效，
+   但**对绘制完全无效** —— 把裁切量依次设成 0 / 210 / 400 / 540 / inset(0 0 100% 0)，
+   截图一模一样（品红背景实测，最下一行始终在 599）。
+   所以那条"裁完纸的可见底边落在机器顶沿"的断言是假通过，已删除。
+   纸够长之后由**机器自身几何**把它截住（机器在 platenY 以下是实心的），
+   这跟原项目 occluder 的分工一致：纸负责铺，机器负责挡。 ---------- */
+
+.tn-on .markdown-source-view.mod-cm6 .cm-content {
+  position: relative;
+  /* 纸至少铺到滚筒中心线再往下 12px（SHEET_OVERHANG）。
+     没算出变量时退回 70vh，跟原先行为一致。 */
+  min-height: var(--tn-sheet-min, 70vh);
+}
