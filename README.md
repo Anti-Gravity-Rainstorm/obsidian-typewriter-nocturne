@@ -1,24 +1,24 @@
 # Typewriter Nocturne for Obsidian
 
+English | [简体中文](README.zh-CN.md)
+
 Typewriter Nocturne for Obsidian brings textured paper, an ink cursor, adjustable lighting, and a moving, sounding typewriter to the Markdown editor. This is an independently maintained Obsidian adaptation by Anti-Gravity-Rainstorm, based on [Typewriter Nocturne by Chaosnap](https://github.com/Chaosnap/Typewriter-Nocturne).
 
 The plugin targets Obsidian desktop 1.15.1 or later. The room background follows Obsidian's light or dark appearance. Rendering and sound synthesis run locally, and plugin preferences are stored in the vault.
 
 ## Install manually
 
-1. Get `main.js`, `manifest.json`, and `styles.css` from the GitHub release you want to install, or build them from source.
+1. Download `main.js`, `manifest.json`, and `styles.css` from the [latest release](https://github.com/Anti-Gravity-Rainstorm/obsidian-typewriter-nocturne/releases/latest), or build them from source.
 2. Put the three files in `.obsidian/plugins/typewriter-nocturne/` inside your vault.
 3. Reload Obsidian and enable **Typewriter Nocturne** under **Settings → Community plugins**.
 
-## Use
+## Usage
 
 Open a Markdown note and click the keyboard icon in the bottom-right status bar to toggle Nocturne for that note. The toggle saves the Boolean `nocturne` property in the note. Set it to `true` to enable the effect.
 
-Right-click the keyboard icon to open Nocturne settings. Choose a paper and light source, adjust sounds, and control the typehead and reading view there. The **启用夜曲外观** switch pauses Nocturne globally and preserves each note's preference. The settings interface is currently in Chinese.
+Right-click the keyboard icon to open the plugin settings, where you can choose a paper texture and light source, adjust sounds, and control the typehead and reading view. The global appearance switch pauses Nocturne everywhere while preserving each note's preference.
 
-### 中文速查
-
-先在第三方插件中启用 Typewriter Nocturne，再打开 Markdown 笔记。左键点击右下角键盘图标可切换当前笔记的 `nocturne` 属性，右键打开插件设置。未开启属性的笔记使用原有外观。
+The settings interface is currently in Chinese only.
 
 ## Build from source
 
