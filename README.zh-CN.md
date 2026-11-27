@@ -22,6 +22,10 @@ Typewriter Nocturne for Obsidian 为 Markdown 编辑器加上纸张纹理、墨�
 
 在仓库根目录运行 `npm run build`。构建依赖 Node.js 以及随仓库提供的源码与资源，产物为 `dist/` 下的 `main.js`、`manifest.json` 和 `styles.css`。
 
+## 开发说明
+
+本项目的代码在 AI 编码辅助下完成，并由人工维护者审查、测试与维护。关于插件行为的反馈与代码来源无关，都欢迎提出。
+
 ## 致谢与许可
 
 纸张、灯光、打字机与音效的实现来自 Chaosnap 的 Typewriter Nocturne，后者衍生自 Vercel 的 Hyper。Obsidian 移植版增加了按笔记启用、CodeMirror 编辑器集成以及状态栏控件。渲染器内置 three.js r160（含 Earcut）。[MIT 许可](LICENSE) · [第三方声明](THIRD-PARTY-NOTICES.txt)

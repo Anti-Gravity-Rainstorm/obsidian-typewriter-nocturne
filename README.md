@@ -24,6 +24,10 @@ The settings interface is currently in Chinese only.
 
 Run `npm run build` from the repository root. The build uses Node.js and the bundled source and assets. It produces `main.js`, `manifest.json`, and `styles.css` in `dist/`.
 
+## Development
+
+This codebase was developed with AI coding assistance and reviewed, tested, and maintained by a human maintainer. Issues about plugin behavior are welcome regardless of how the code was produced.
+
 ## Credits and license
 
 The paper, lighting, typewriter, and sound implementation draws on Chaosnap's Typewriter Nocturne, which derives from Hyper by Vercel. The Obsidian adaptation adds per-note activation, CodeMirror editor integration, and controls in the status bar. The renderer bundles three.js r160, including Earcut. [MIT license](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.txt)
